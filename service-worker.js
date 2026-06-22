@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ecogreen-cache-v1';
+const CACHE_NAME = 'ecogreen-cache-v2'; // 👉 sube este número (v3, v4...) cada vez que subas una actualización
 const APP_SHELL = [
   './',
   './index.html',
@@ -25,12 +25,30 @@ self.addEventListener('activate', (event) => {
   self.clients.claim();
 });
 
-// Cache-first para el shell de la app, con fallback a red.
-// Las librerías de CDN (bootstrap, exceljs, filesaver, pdf.js) se van
-// cacheando solas la primera vez que se usan, para poder funcionar offline después.
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
 
+  const esAppPrincipal =
+    event.request.mode === 'navigate' ||
+    event.request.url.endsWith('/index.html') ||
+    event.request.url.endsWith('/');
+
+  // El HTML principal: SIEMPRE intenta traer la versión más nueva de internet primero.
+  // Así, cualquier actualización futura se ve apenas abras la app con señal.
+  if (esAppPrincipal) {
+    event.respondWith(
+      fetch(event.request)
+        .then((resp) => {
+          const clone = resp.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
+          return resp;
+        })
+        .catch(() => caches.match(event.request))
+    );
+    return;
+  }
+
+  // Todo lo demás (librerías CDN, íconos, manifest): cache-first, para que cargue rápido y offline.
   event.respondWith(
     caches.match(event.request).then((cached) => {
       if (cached) return cached;
