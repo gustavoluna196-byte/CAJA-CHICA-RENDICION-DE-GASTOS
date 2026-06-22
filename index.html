@@ -527,6 +527,13 @@ async function generarReporteExcelOficial() {
         }
         wI.columns=[{width:7},{width:20},{width:32},{width:15},{width:14},{width:14},{width:25},{width:15},{width:16},{width:25}];
 
+        // ── Pre-cargar los adjuntos de cada gasto (para foliar y enlazar el respaldo) ──
+        let mapaAdjuntos = {};
+        for (let i = 0; i < listSalidas.length; i++) {
+            let it = listSalidas[i];
+            mapaAdjuntos[i] = (it.id) ? (await obtenerAdjuntosDB(it.id).catch(()=>[])) : [];
+        }
+
         // ── SALIDAS ───────────────────────────────────────────────────────────
         const wS = wb.addWorksheet("SALIDAS", {views:[{showGridLines:true}]});
         cfgH(wS);
@@ -558,7 +565,16 @@ async function generarReporteExcelOficial() {
         listSalidas.forEach((item,idx)=>{
             let r=idx+5;
             let rsp=Array.isArray(item.respaldo)?item.respaldo:[item.respaldo];
-            wS.getCell(r,1).value=idx+1;
+            let nroGasto = idx+1;
+            let tieneAdjuntos = mapaAdjuntos[idx] && mapaAdjuntos[idx].length > 0;
+
+            if (tieneAdjuntos) {
+                wS.getCell(r,1).value = { text: String(nroGasto), hyperlink: `#'RESP_${nroGasto}'!A1` };
+                wS.getCell(r,1).font = { name:"Calibri", size:9, bold:true, underline:true, color:{argb:"FF1155CC"} };
+            } else {
+                wS.getCell(r,1).value = nroGasto;
+            }
+
             wS.getCell(r,2).value=item.razon.toUpperCase();
             wS.getCell(r,3).value=item.servicio.toUpperCase();
             wS.getCell(r,4).value=item.aclara.toUpperCase();
@@ -590,26 +606,38 @@ async function generarReporteExcelOficial() {
                 if(c===5) cell.numFmt='#,##0.00';
             }
         }
+        // Restaurar el estilo de enlace (azul/subrayado) en NRO. de los gastos con respaldo,
+        // porque el bucle anterior pisa la fuente de todas las celdas.
+        listSalidas.forEach((item, idx) => {
+            if (mapaAdjuntos[idx] && mapaAdjuntos[idx].length > 0) {
+                wS.getCell(idx+5, 1).font = { name:"Calibri", size:9, bold:true, underline:true, color:{argb:"FF1155CC"} };
+            }
+        });
         wS.columns=[{width:6},{width:18},{width:18},{width:25},{width:13},{width:13},
             {width:8},{width:8},{width:8},{width:8},{width:14},{width:8},
             {width:8},{width:8},{width:8},{width:8},{width:8},{width:10},{width:14}];
 
-        // ── HOJAS DE RESPALDO: una hoja carta vertical por cada adjunto ───────
+        // ── HOJAS DE RESPALDO: foliadas con el mismo NRO. del gasto en SALIDAS ───
         let nResp = 0;
-        for (const item of listSalidas) {
-            if (!item.id) continue;
-            let adjs = [];
-            try { adjs = await obtenerAdjuntosDB(item.id); } catch(e) { adjs=[]; }
-            for (const adj of adjs) {
+        for (let idx = 0; idx < listSalidas.length; idx++) {
+            const item = listSalidas[idx];
+            const adjs = mapaAdjuntos[idx] || [];
+            if (!adjs.length) continue; // sin respaldo adjunto: no se crea hoja (es normal, no todo gasto tiene foto)
+
+            let nroGasto = idx + 1; // mismo número que la columna NRO. de SALIDAS
+
+            for (let j = 0; j < adjs.length; j++) {
+                const adj = adjs[j];
                 nResp++;
-                let nombre = `RESP_${nResp}`.substring(0,31);
+                let nombre = (adjs.length === 1) ? `RESP_${nroGasto}` : `RESP_${nroGasto}-${j+1}`;
+                nombre = nombre.substring(0,31);
                 const wResp = wb.addWorksheet(nombre, {views:[{showGridLines:false}]});
                 cfgV(wResp);
 
                 // Encabezado de la hoja de respaldo
                 wResp.getColumn('A').width = 90;
                 wResp.mergeCells("A1:A1");
-                wResp.getCell("A1").value = `RESPALDO N° ${nResp}  |  BALANCE ${numB}  |  ${respB}`;
+                wResp.getCell("A1").value = `RESPALDO N° ${nroGasto}${adjs.length>1 ? '.'+(j+1) : ''}  |  BALANCE ${numB}  |  ${respB}`;
                 wResp.getCell("A1").font = fT; wResp.getCell("A1").alignment = aC;
                 wResp.getRow(1).height = 22;
 
